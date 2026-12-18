@@ -14,6 +14,8 @@ pinned: false
 Mobile-friendly technical-analysis dashboard.
 
 ## Features
+- Mobile camera capture (`st.camera_input`) and gallery image upload
+- Heuristic visual scan of red/green candle-like shapes in cropped chart screenshots (not exact OHLC extraction)
 - CSV OHLC validation and demo data generator
 - EMA 9/21/50/200, RSI 14, MACD, ATR, rolling volatility
 - Heuristic candlestick patterns: Doji, Hammer, Shooting Star, Bullish/Bearish Engulfing
@@ -34,4 +36,4 @@ Required: `open, high, low, close`
 Optional: `time` (or `date`, `datetime`, `timestamp`) and `volume`.
 
 ## Important
-No live feed, broker integration, screenshot-to-OHLC extraction, or order execution. Signals are rule-based educational analysis, not calibrated probabilities or financial advice. Backtesting omits spread, commissions, slippage, and execution constraints. Synthetic demo data is not live market data.
+No live feed, broker integration, exact screenshot-to-OHLC extraction, or order execution. Camera screenshot analysis is a rough visual heuristic and may misread indicators, chart themes, or UI elements. Signals are rule-based educational analysis, not calibrated probabilities or financial advice. Backtesting omits spread, commissions, slippage, and execution constraints. Synthetic demo data is not live market data.

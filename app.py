@@ -5,6 +5,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from datetime import datetime
 import io
+from PIL import Image
+import cv2
 
 st.set_page_config(page_title="VOLTAGE AI PRO V3", page_icon="⚡", layout="wide", initial_sidebar_state="expanded")
 
@@ -178,6 +180,60 @@ def build_chart(d):
     fig.update_layout(template="plotly_dark",height=760,margin=dict(l=8,r=8,t=45,b=8),paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",xaxis_rangeslider_visible=False,legend=dict(orientation="h",y=1.03))
     return fig
 
+# ---------- Screenshot / camera analysis ----------
+def inspect_chart_image(uploaded):
+    """Heuristic visual inspection of a cropped candlestick chart screenshot.
+    This does not recover exact OHLC prices or guarantee a future direction.
+    """
+    image=Image.open(uploaded).convert("RGB")
+    arr=np.array(image)
+    h,w=arr.shape[:2]
+    # Ignore a small border where chart labels/toolbars commonly appear.
+    y0=int(h*0.08); y1=int(h*0.90); x0=int(w*0.05); x1=int(w*0.97)
+    crop=arr[y0:y1,x0:x1]
+    hsv=cv2.cvtColor(crop,cv2.COLOR_RGB2HSV)
+    # Common chart colors; thresholds intentionally broad and may need adjustment
+    # for unusual themes. Neutral/monochrome candles are not reliably recognized.
+    green=cv2.inRange(hsv,np.array([35,45,45]),np.array([100,255,255]))
+    red1=cv2.inRange(hsv,np.array([0,55,45]),np.array([13,255,255]))
+    red2=cv2.inRange(hsv,np.array([167,55,45]),np.array([180,255,255]))
+    red=cv2.bitwise_or(red1,red2)
+    kernel=np.ones((3,3),np.uint8)
+    green=cv2.morphologyEx(green,cv2.MORPH_OPEN,kernel)
+    red=cv2.morphologyEx(red,cv2.MORPH_OPEN,kernel)
+    def blobs(mask):
+        n,lab,stats,cent=cv2.connectedComponentsWithStats(mask,8)
+        found=[]
+        for i in range(1,n):
+            x,y,bw,bh,area=stats[i]
+            if area>=8 and bh>=4 and bw<=max(30,int(crop.shape[1]*0.08)):
+                found.append((int(x),int(y),int(bw),int(bh),int(area),float(cent[i][1])))
+        return sorted(found,key=lambda z:z[0])
+    gb=blobs(green); rb=blobs(red)
+    gc=int(np.count_nonzero(green)); rc=int(np.count_nonzero(red))
+    total=gc+rc
+    if total<100 or len(gb)+len(rb)<3:
+        return image,{"ok":False,"message":"لم أتعرف على شموع ملوّنة بوضوح. قصّ الصورة بحيث يظهر الرسم فقط، وتأكد أن الشموع خضراء/حمراء وليست رمادية."}
+    # Estimate direction from the vertical movement of colored candle-like blobs.
+    # Image y increases downward; lower y means higher chart price.
+    items=[(x,y+bh/2,area,color) for x,y,bw,bh,area,yc in gb for y in [int(yc-bh/2)] for color in ["green"]]
+    items += [(x,y+bh/2,area,color) for x,y,bw,bh,area,yc in rb for y in [int(yc-bh/2)] for color in ["red"]]
+    items=sorted(items,key=lambda z:z[0])
+    # Keep the right-most visible components as a rough recent segment.
+    recent=items[-min(24,len(items)):]
+    first=np.mean([q[1] for q in recent[:max(1,len(recent)//2)]])
+    last=np.mean([q[1] for q in recent[max(1,len(recent)//2):]]) if len(recent)>1 else first
+    green_share=gc/total
+    if last < first-2 and green_share>0.52:
+        direction="ميل بصري صاعد"; sig="BUY"
+    elif last > first+2 and green_share<0.48:
+        direction="ميل بصري هابط"; sig="SELL"
+    else:
+        direction="غير حاسم"; sig="WAIT"
+    return image,{"ok":True,"signal":sig,"direction":direction,"green_pixels":gc,"red_pixels":rc,
+                  "green_share":green_share*100,"detected_shapes":len(items),
+                  "message":"قراءة بصرية تقريبية للألوان ومواقع الأجسام؛ قد تتأثر بألوان المؤشرات والخلفية وعناصر المنصة."}
+
 # ---------- Header / sidebar ----------
 st.markdown("""
 <div class="hero">
@@ -194,7 +250,34 @@ with st.sidebar:
     st.divider()
     st.caption("لا يوجد اتصال مباشر بمنصة تداول أو تنفيذ صفقات.")
 
-st.markdown("### 1) إدخال البيانات")
+st.markdown("### 📷 تصوير الشموع وتحليل صورة الشارت")
+st.info("افتح الرسم على الموبايل، كبّر منطقة الشموع، ثم التقط صورة واضحة يظهر فيها الرسم فقط قدر الإمكان. اسمح للمتصفح باستخدام الكاميرا عند الطلب.")
+cam_col, upload_col = st.columns(2)
+with cam_col:
+    camera_photo=st.camera_input("افتح الكاميرا وصوّر الشارت",key="chart_camera")
+with upload_col:
+    gallery_photo=st.file_uploader("أو اختر صورة من المعرض",type=["png","jpg","jpeg","webp"],key="chart_gallery")
+photo= camera_photo if camera_photo is not None else gallery_photo
+if photo is not None:
+    try:
+        shown,visual=inspect_chart_image(photo)
+        st.image(shown,caption="الصورة التي تم التقاطها / رفعها",use_container_width=True)
+        if visual.get("ok"):
+            cls="buy" if visual["signal"]=="BUY" else ("sell" if visual["signal"]=="SELL" else "wait")
+            st.markdown(f'<div class="signal"><div class="{cls}">{visual["signal"]}</div><div>{visual["direction"]}</div><div class="muted">قراءة بصرية تقريبية وليست توقعًا مضمونًا</div></div>',unsafe_allow_html=True)
+            v1,v2,v3=st.columns(3)
+            v1.metric("مساحات خضراء",f'{visual["green_share"]:.1f}%')
+            v2.metric("مساحات حمراء",f'{100-visual["green_share"]:.1f}%')
+            v3.metric("أشكال لونية مرصودة",visual["detected_shapes"])
+            st.caption(visual["message"])
+        else:
+            st.warning(visual["message"])
+    except Exception as e:
+        st.error(f"تعذر تحليل الصورة: {e}")
+else:
+    st.caption("لم يتم التقاط أو اختيار صورة بعد. يمكنك استخدام تحليل CSV أدناه بشكل مستقل.")
+
+st.markdown("### 1) إدخال بيانات OHLC للاختبار والمؤشرات")
 file=st.file_uploader("ارفع CSV يحتوي على OHLC",type=["csv"],help="الأعمدة: open, high, low, close. عمود time اختياري.")
 if data_mode=="بيانات تجريبية":
     raw=make_demo()

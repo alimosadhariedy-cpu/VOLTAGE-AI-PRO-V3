@@ -2,3 +2,5 @@ streamlit>=1.40,<2
 pandas>=2.1
 numpy>=1.26
 plotly>=5.20
+Pillow>=10.0
+opencv-python-headless>=4.9
